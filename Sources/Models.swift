@@ -88,9 +88,9 @@ class AppStore: ObservableObject {
         load()
         if profiles.isEmpty {
             profiles = [
-                APIKeyProfile(name: "OpenRouter Free (Uncensored)", baseURL: "https://openrouter.ai", apiKey: "", model: "cognitivecomputations/dolphin-mistral-24b-venice-edition:free"),
-                APIKeyProfile(name: "OpenRouter Backup Key", baseURL: "https://openrouter.ai", apiKey: "", model: "nousresearch/hermes-3-llama-3.1-405b:free"),
-                APIKeyProfile(name: "Mistral Free Tier", baseURL: "https://mistral.ai", apiKey: "", model: "mistral-small-latest")
+                APIKeyProfile(name: "OpenRouter Free (Uncensored)", baseURL: "https://openrouter.ai/api/v1", apiKey: "", model: "cognitivecomputations/dolphin-mistral-24b-venice-edition:free"),
+                APIKeyProfile(name: "OpenRouter Backup Key", baseURL: "https://openrouter.ai/api/v1", apiKey: "", model: "nousresearch/hermes-3-llama-3.1-405b:free"),
+                APIKeyProfile(name: "Mistral Free Tier", baseURL: "https://api.mistral.ai/v1", apiKey: "", model: "mistral-small-latest")
             ]
         }
         if personas.isEmpty {
