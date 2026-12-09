@@ -4,18 +4,34 @@ import PhotosUI
 struct ChatHistoryView: View {
     @EnvironmentObject var store: AppStore
 
-    var sortedSessions: [ChatSession] {
-        store.sessions.sorted { $0.updatedAt > $1.updatedAt }
+    var sortedSessions: [ChatThread] {
+        store.threads.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func previewText(for thread: ChatThread, bot: CharacterBot?) -> String {
+        if thread.messages.isEmpty, let greeting = bot?.greeting, !greeting.isEmpty {
+            return greeting
+        }
+        return thread.firstFiveWords
     }
 
     var body: some View {
         List {
             if sortedSessions.isEmpty {
-                ContentUnavailableView(
-                    "No Chats Yet",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Tap Chat on any character to start a story.")
-                )
+                VStack(spacing: 8) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.largeTitle)
+                        .foregroundColor(.secondary)
+                    Text("No Chats Yet")
+                        .font(.headline)
+                    Text("Tap Chat on any character to start a story.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+                .listRowBackground(Color.clear)
             } else {
                 ForEach(sortedSessions) { session in
                     let bot = store.bots.first(where: { $0.id == session.botId })
@@ -26,7 +42,7 @@ struct ChatHistoryView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(bot?.name ?? "Deleted Character")
                                     .font(.headline)
-                                Text(session.firstFiveWords(fallback: bot?.greeting ?? "New chat"))
+                                Text(previewText(for: session, bot: bot))
                                     .font(.subheadline)
                                     .foregroundColor(.secondary)
                                     .lineLimit(1)
@@ -37,7 +53,7 @@ struct ChatHistoryView: View {
                 }
                 .onDelete { offsets in
                     let idsToDelete = offsets.map { sortedSessions[$0].id }
-                    store.sessions.removeAll { idsToDelete.contains($0.id) }
+                    store.threads.removeAll { idsToDelete.contains($0.id) }
                 }
             }
         }
@@ -57,7 +73,8 @@ struct PersonaSwitcherView: View {
         List {
             Section("Tap to Switch Active Persona") {
                 ForEach(store.personas) { persona in
-                    let isSelected = (store.activePersonaId == persona.id)
+                    let activeId: UUID? = store.activePersonaId
+                    let isSelected: Bool = (activeId == persona.id)
                     Button(action: { store.activePersonaId = persona.id }) {
                         HStack(spacing: 12) {
                             AvatarCircle(data: persona.avatarData, fallbackIcon: "person.crop.circle", size: 48)
@@ -66,7 +83,7 @@ struct PersonaSwitcherView: View {
                                 Text(persona.name)
                                     .font(.headline)
                                     .foregroundColor(.primary)
-                                Text(persona.bio)
+                                Text(persona.description)
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                                     .lineLimit(2)
@@ -85,7 +102,8 @@ struct PersonaSwitcherView: View {
                 }
                 .onDelete { offsets in
                     store.personas.remove(atOffsets: offsets)
-                    if store.activePersonaId == nil || !store.personas.contains(where: { $0.id == store.activePersonaId }) {
+                    let stillExists = store.personas.contains(where: { $0.id == store.activePersonaId })
+                    if !stillExists {
                         store.activePersonaId = store.personas.first?.id
                     }
                 }
@@ -93,7 +111,7 @@ struct PersonaSwitcherView: View {
         }
         .navigationTitle("My Personas")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button(action: {
                     name = ""
                     bio = ""
@@ -137,7 +155,7 @@ struct PersonaSwitcherView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Create") {
-                            let newP = UserPersona(name: name, bio: bio, avatarData: avatarData)
+                            let newP = UserPersona(name: name, description: bio, avatarData: avatarData)
                             store.personas.append(newP)
                             store.activePersonaId = newP.id
                             showNewPersona = false
