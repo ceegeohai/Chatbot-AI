@@ -31,6 +31,13 @@ struct CharacterHubView: View {
     @State private var activeSessionId: UUID?
     @State private var showSettings = false
 
+    private var chatIsOpen: Binding<Bool> {
+        Binding(
+            get: { activeSessionId != nil },
+            set: { if !$0 { activeSessionId = nil } }
+        )
+    }
+
     var body: some View {
         List {
             Section {
@@ -77,7 +84,7 @@ struct CharacterHubView: View {
         }
         .navigationTitle("Characters")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .navigationBarLeading) {
                 Button(action: { showSettings = true }) {
                     Image(systemName: "key.fill")
                 }
@@ -90,10 +97,14 @@ struct CharacterHubView: View {
             CharacterEditorView(botToEdit: bot)
         }
         .sheet(isPresented: $showSettings) {
-            SettingsView()
+            NavigationStack {
+                SettingsView()
+            }
         }
-        .navigationDestination(item: $activeSessionId) { sessionId in
-            ChatView(sessionId: sessionId)
+        .navigationDestination(isPresented: chatIsOpen) {
+            if let sessionId = activeSessionId {
+                ChatView(sessionId: sessionId)
+            }
         }
     }
 }
