@@ -31,9 +31,7 @@ struct MyRoleplayApp: App {
 }
 
 // MARK: - ChatMessage adapters
-// ASSUMPTION: ChatMessage has `id: UUID`, `role` (String or enum with a "user" case)
-// and `var content: String`, plus an init `ChatMessage(role:content:)`.
-// If your model differs, adjust ONLY these helpers.
+// ChatMessage: id, role (String), content (String) per Models.swift.
 
 private extension ChatMessage {
     var isFromUser: Bool { String(describing: role).lowercased() == "user" }
@@ -57,12 +55,12 @@ struct ChatView: View {
     @FocusState private var inputFocused: Bool
 
     private var sessionIndex: Int? {
-        store.sessions.firstIndex { $0.id == sessionId }
+        store.threads.firstIndex { $0.id == sessionId }
     }
 
     private var botIndex: Int? {
         guard let si = sessionIndex else { return nil }
-        let botId = store.sessions[si].botId
+        let botId = store.threads[si].botId
         return store.bots.firstIndex { $0.id == botId }
     }
 
@@ -78,7 +76,7 @@ struct ChatView: View {
             }
 
             if let si = sessionIndex, let bi = botIndex {
-                messageList(session: store.sessions[si], bot: store.bots[bi])
+                messageList(session: store.threads[si], bot: store.bots[bi])
                 inputBar
             } else {
                 Spacer()
@@ -96,7 +94,7 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .disabled(isSending || (sessionIndex.map { store.sessions[$0].messages.isEmpty } ?? true))
+                .disabled(isSending || (sessionIndex.map { store.threads[$0].messages.isEmpty } ?? true))
 
                 Button {
                     showMemorySheet = true
@@ -115,7 +113,7 @@ struct ChatView: View {
 
     // MARK: Message list
 
-    private func messageList(session: ChatSession, bot: CharacterBot) -> some View {
+    private func messageList(session: ChatThread, bot: CharacterBot) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -222,15 +220,15 @@ struct ChatView: View {
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let si = sessionIndex, !isSending else { return }
         inputText = ""
-        store.sessions[si].messages.append(makeUserMessage(text))
-        store.sessions[si].updatedAt = Date()
+        store.threads[si].messages.append(makeUserMessage(text))
+        store.threads[si].updatedAt = Date()
         runGeneration()
     }
 
     private func regenerate() {
         guard let si = sessionIndex, !isSending else { return }
-        if let last = store.sessions[si].messages.last, !last.isFromUser {
-            store.sessions[si].messages.removeLast()
+        if let last = store.threads[si].messages.last, !last.isFromUser {
+            store.threads[si].messages.removeLast()
         }
         runGeneration()
     }
@@ -238,25 +236,25 @@ struct ChatView: View {
     private func runGeneration() {
         isSending = true
         Task {
-            await store.generateReply(for: sessionId)
+            await store.generateReply(threadId: sessionId)
             isSending = false
         }
     }
 
     private func deleteMessage(_ id: UUID) {
         guard let si = sessionIndex else { return }
-        store.sessions[si].messages.removeAll { $0.id == id }
-        store.sessions[si].updatedAt = Date()
+        store.threads[si].messages.removeAll { $0.id == id }
+        store.threads[si].updatedAt = Date()
     }
 
     private func saveEditedMessage() {
         guard let id = editingMessageId, let si = sessionIndex,
-              let mi = store.sessions[si].messages.firstIndex(where: { $0.id == id }) else {
+              let mi = store.threads[si].messages.firstIndex(where: { $0.id == id }) else {
             editingMessageId = nil
             return
         }
-        store.sessions[si].messages[mi].content = editText
-        store.sessions[si].updatedAt = Date()
+        store.threads[si].messages[mi].content = editText
+        store.threads[si].updatedAt = Date()
         editingMessageId = nil
     }
 
@@ -371,9 +369,9 @@ struct SettingsView: View {
         let profile = APIKeyProfile(
             id: UUID(),
             name: "Profile \(store.profiles.count + 1)",
-            baseURL: "https://api.openai.com/v1",
+            baseURL: "https://openrouter.ai/api/v1",
             apiKey: "",
-            model: "gpt-4o-mini"
+            model: ""
         )
         store.profiles.append(profile)
     }
