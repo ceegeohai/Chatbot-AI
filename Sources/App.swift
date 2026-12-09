@@ -1,386 +1,424 @@
 import SwiftUI
 
-struct APIKeyProfile: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var name: String
-    var baseURL: String
-    var apiKey: String
-    var model: String
-}
-
-struct ChatMessage: Identifiable, Codable, Equatable {
-    var id = UUID()
-    var role: String
-    var content: String
-}
-
-struct CharacterBot: Identifiable, Codable {
-    var id = UUID()
-    var name: String
-    var persona: String
-    var greeting: String
-    var memoryNotes: String
-    var messages: [ChatMessage]
-}
-
-@MainActor
-class AppStore: ObservableObject {
-    @Published var bots: [CharacterBot] = [] { didSet { save() } }
-    @Published var profiles: [APIKeyProfile] = [] { didSet { save() } }
-    @Published var userPersona: String = "You are a mysterious traveler." { didSet { save() } }
-    @Published var activeProfileIndex: Int = 0
-    @Published var statusBanner: String = ""
-
-    init() {
-        load()
-        if profiles.isEmpty {
-            profiles = [
-                APIKeyProfile(name: "OpenRouter Free (Uncensored)", baseURL: "https://openrouter.ai", apiKey: "", model: "cognitivecomputations/dolphin-mistral-24b-venice-edition:free"),
-                APIKeyProfile(name: "OpenRouter Backup Key", baseURL: "https://openrouter.ai", apiKey: "", model: "nousresearch/hermes-3-llama-3.1-405b:free"),
-                APIKeyProfile(name: "Mistral Free Tier", baseURL: "https://mistral.ai", apiKey: "", model: "mistral-small-latest")
-            ]
-        }
-        if bots.isEmpty {
-            let starter = CharacterBot(
-                name: "Sandbox Narrator",
-                persona: "An unfiltered, dynamic roleplay narrator and multi-character worldbuilder. Vivid, reactive, never breaks character.",
-                greeting: "*The neon-lit café hums quietly as rain taps against the glass. Across the booth, someone slides a folded note toward you.* \"Didn't think you'd actually show up.\"",
-                memoryNotes: "Setting: Rainy cyberpunk diner at midnight.",
-                messages: []
-            )
-            bots = [starter]
-        }
-    }
-
-    func save() {
-        if let b = try? JSONEncoder().encode(bots) { UserDefaults.standard.set(b, forKey: "bots") }
-        if let p = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(p, forKey: "profiles") }
-        UserDefaults.standard.set(userPersona, forKey: "userPersona")
-    }
-
-    func load() {
-        if let b = UserDefaults.standard.data(forKey: "bots"), let decoded = try? JSONDecoder().decode([CharacterBot].self, from: b) { bots = decoded }
-        if let p = UserDefaults.standard.data(forKey: "profiles"), let decoded = try? JSONDecoder().decode([APIKeyProfile].self, from: p) { profiles = decoded }
-        if let u = UserDefaults.standard.string(forKey: "userPersona") { userPersona = u }
-    }
-
-    func generateReply(for botIndex: Int) async {
-        let validProfiles = profiles.filter { !$0.apiKey.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard !validProfiles.isEmpty else {
-            statusBanner = "Add at least one free API key in Settings!"
-            return
-        }
-
-        let bot = bots[botIndex]
-        let systemPrompt = """
-        You are roleplaying as \(bot.name).
-        Character Persona: \(bot.persona)
-        User Persona: \(userPersona)
-        Persistent Story & Character Memory: \(bot.memoryNotes)
-        Rules: Stay completely in character. Format actions in *italics* and dialogue in quotes. If the user introduces a new character (e.g. *Sarah appears*), immediately voice and play that character naturally alongside the scene.
-        """
-
-        var apiMessages: [[String: String]] = [["role": "system", "content": systemPrompt]]
-        apiMessages.append(["role": "assistant", "content": bot.greeting])
-        for msg in bot.messages.suffix(30) {
-            apiMessages.append(["role": msg.role, "content": msg.content])
-        }
-
-        for attempt in 0..<validProfiles.count {
-            let idx = (activeProfileIndex + attempt) % validProfiles.count
-            let profile = validProfiles[idx]
-            statusBanner = "Using \(profile.name)..."
-
-            let cleanBase = profile.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            guard let url = URL(string: "\(cleanBase)/chat/completions") else { continue }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.setValue("Bearer \(profile.apiKey.trimmingCharacters(in: .whitespaces))", forHTTPHeaderField: "Authorization")
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-            let body: [String: Any] = [
-                "model": profile.model,
-                "messages": apiMessages,
-                "temperature": 0.85
-            ]
-            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-
-            do {
-                let (data, response) = try await URLSession.shared.data(for: req)
-                if let http = response as? HTTPURLResponse, http.statusCode == 200,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let choices = json["choices"] as? [[String: Any]],
-                   let message = choices.first?["message"] as? [String: Any],
-                   let reply = message["content"] as? String {
-                    activeProfileIndex = idx
-                    bots[botIndex].messages.append(ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)))
-                    statusBanner = ""
-                    return
-                } else {
-                    statusBanner = "\(profile.name) hit limit, rotating key..."
-                }
-            } catch {
-                statusBanner = "Connection error on \(profile.name), rotating..."
-            }
-        }
-        statusBanner = "All keys hit rate limits or failed. Check Settings."
-    }
-}
+// MARK: - App Entry
 
 @main
 struct MyRoleplayApp: App {
     @StateObject private var store = AppStore()
+
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                BotListView()
-            }
-            .environmentObject(store)
-            .preferredColorScheme(.dark)
-        }
-    }
-}
-
-struct BotListView: View {
-    @EnvironmentObject var store: AppStore
-    @State private var showNewBot = false
-    @State private var showSettings = false
-
-    var body: some View {
-        List {
-            ForEach(store.bots.indices, id: \.self) { index in
-                NavigationLink(destination: ChatView(botIndex: index)) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(store.bots[index].name).font(.headline)
-                        Text(store.bots[index].persona).font(.caption).foregroundColor(.secondary).lineLimit(2)
-                    }
-                    .padding(.vertical, 4)
+            TabView {
+                NavigationStack {
+                    CharacterHubView()
                 }
+                .tabItem { Label("Characters", systemImage: "person.2.fill") }
+
+                NavigationStack {
+                    ChatHistoryView()
+                }
+                .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right.fill") }
+
+                NavigationStack {
+                    PersonaSwitcherView()
+                }
+                .tabItem { Label("Personas", systemImage: "person.crop.circle.fill") }
             }
-            .onDelete { store.bots.remove(atOffsets: $0) }
+            .preferredColorScheme(.dark)
+            .environmentObject(store)
         }
-        .navigationTitle("Characters")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: { showSettings = true }) { Image(systemName: "key.fill") }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: { showNewBot = true }) { Image(systemName: "plus") }
-            }
-        }
-        .sheet(isPresented: $showNewBot) { NewBotView() }
-        .sheet(isPresented: $showSettings) { SettingsView() }
     }
 }
+
+// MARK: - ChatMessage adapters
+// ASSUMPTION: ChatMessage has `id: UUID`, `role` (String or enum with a "user" case)
+// and `var content: String`, plus an init `ChatMessage(role:content:)`.
+// If your model differs, adjust ONLY these helpers.
+
+private extension ChatMessage {
+    var isFromUser: Bool { String(describing: role).lowercased() == "user" }
+}
+
+private func makeUserMessage(_ text: String) -> ChatMessage {
+    ChatMessage(role: "user", content: text)
+}
+
+// MARK: - ChatView
 
 struct ChatView: View {
+    let sessionId: UUID
     @EnvironmentObject var store: AppStore
-    let botIndex: Int
-    @State private var input = ""
-    @State private var isLoading = false
-    @State private var showMemory = false
-    @State private var editingMessage: ChatMessage?
-    @State private var editBuffer = ""
+
+    @State private var inputText = ""
+    @State private var isSending = false
+    @State private var editingMessageId: UUID?
+    @State private var editText = ""
+    @State private var showMemorySheet = false
+    @FocusState private var inputFocused: Bool
+
+    private var sessionIndex: Int? {
+        store.sessions.firstIndex { $0.id == sessionId }
+    }
+
+    private var botIndex: Int? {
+        guard let si = sessionIndex else { return nil }
+        let botId = store.sessions[si].botId
+        return store.bots.firstIndex { $0.id == botId }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if !store.statusBanner.isEmpty {
                 Text(store.statusBanner)
-                    .font(.caption)
-                    .padding(6)
+                    .font(.footnote)
+                    .foregroundColor(.black)
                     .frame(maxWidth: .infinity)
-                    .background(Color.orange.opacity(0.25))
+                    .padding(8)
+                    .background(Color.orange)
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        MessageBubble(text: store.bots[botIndex].greeting, isUser: false)
-
-                        ForEach(store.bots[botIndex].messages) { msg in
-                            MessageBubble(text: msg.content, isUser: msg.role == "user")
-                                .id(msg.id)
-                                .contextMenu {
-                                    Button("Edit Message") {
-                                        editingMessage = msg
-                                        editBuffer = msg.content
-                                    }
-                                    Button("Delete", role: .destructive) {
-                                        store.bots[botIndex].messages.removeAll { $0.id == msg.id }
-                                    }
-                                }
-                        }
-                    }
-                    .padding()
-                }
-                .onChange(of: store.bots[botIndex].messages.count) { _ in
-                    if let last = store.bots[botIndex].messages.last {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                    }
-                }
+            if let si = sessionIndex, let bi = botIndex {
+                messageList(session: store.sessions[si], bot: store.bots[bi])
+                inputBar
+            } else {
+                Spacer()
+                Text("This chat is no longer available.")
+                    .foregroundColor(.secondary)
+                Spacer()
             }
-
-            HStack(spacing: 8) {
-                Button(action: regenerateLast) {
-                    Image(systemName: "arrow.clockwise")
-                        .padding(10)
-                        .background(Color(.systemGray5))
-                        .clipShape(Circle())
-                }
-                .disabled(isLoading || store.bots[botIndex].messages.isEmpty)
-
-                TextField("Say something or *action*...", text: $input, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                                  .lineLimit(1...4)
-
-                Button(action: sendMessage) {
-                    Image(systemName: isLoading ? "hourglass" : "paperplane.fill")
-                        .padding(10)
-                        .background(Color.purple)
-                        .foregroundColor(.white)
-                        .clipShape(Circle())
-                }
-                .disabled(isLoading || input.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            .padding()
-            .background(Color(.systemGray6))
         }
-        .navigationTitle(store.bots[botIndex].name)
+        .navigationTitle(botIndex.map { store.bots[$0].name } ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button(action: { showMemory = true }) {
-                Label("Memory", systemImage: "brain.head.profile")
-            }
-        }
-        .sheet(isPresented: $showMemory) {
-            NavigationStack {
-                Form {
-                    Section("Persistent Memory / Lorebook (Sent every turn)") {
-                        TextEditor(text: $store.bots[botIndex].memoryNotes).frame(height: 180)
-                    }
-                    Section("Character Persona") {
-                        TextEditor(text: $store.bots[botIndex].persona).frame(height: 120)
-                    }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button {
+                    regenerate()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
-                .navigationTitle("Chat Memory")
-                .toolbar { Button("Done") { showMemory = false } }
-            }
-        }
-        .alert("Edit Message", isPresented: Binding(get: { editingMessage != nil }, set: { if !$0 { editingMessage = nil } })) {
-            TextField("Message", text: $editBuffer)
-            Button("Save") {
-                if let target = editingMessage, let i = store.bots[botIndex].messages.firstIndex(where: { $0.id == target.id }) {
-                    store.bots[botIndex].messages[i].content = editBuffer
+                .disabled(isSending || (sessionIndex.map { store.sessions[$0].messages.isEmpty } ?? true))
+
+                Button {
+                    showMemorySheet = true
+                } label: {
+                    Image(systemName: "brain.head.profile")
                 }
-                editingMessage = nil
+                .disabled(botIndex == nil)
             }
-            Button("Cancel", role: .cancel) { editingMessage = nil }
+        }
+        .sheet(isPresented: $showMemorySheet) { memorySheet }
+        .sheet(isPresented: Binding(
+            get: { editingMessageId != nil },
+            set: { if !$0 { editingMessageId = nil } }
+        )) { editMessageSheet }
+    }
+
+    // MARK: Message list
+
+    private func messageList(session: ChatSession, bot: CharacterBot) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    if !bot.greeting.isEmpty {
+                        bubble(text: bot.greeting, isUser: false)
+                    }
+                    ForEach(session.messages, id: \.id) { message in
+                        bubble(text: message.content, isUser: message.isFromUser)
+                            .id(message.id)
+                            .contextMenu {
+                                Button {
+                                    editText = message.content
+                                    editingMessageId = message.id
+                                } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
+                                Button {
+                                    UIPasteboard.general.string = message.content
+                                } label: {
+                                    Label("Copy", systemImage: "doc.on.doc")
+                                }
+                                Button(role: .destructive) {
+                                    deleteMessage(message.id)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                    }
+                    if isSending {
+                        HStack {
+                            ProgressView().padding(10)
+                            Spacer()
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: session.messages.count) { _ in
+                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: isSending) { _ in
+                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 
-    func sendMessage() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        input = ""
-        store.bots[botIndex].messages.append(ChatMessage(role: "user", content: text))
-        isLoading = true
-        Task {
-            await store.generateReply(for: botIndex)
-            isLoading = false
-        }
-    }
-
-    func regenerateLast() {
-        if store.bots[botIndex].messages.last?.role == "assistant" {
-            store.bots[botIndex].messages.removeLast()
-        }
-        isLoading = true
-        Task {
-            await store.generateReply(for: botIndex)
-            isLoading = false
-        }
-    }
-}
-
-struct MessageBubble: View {
-    let text: String
-    let isUser: Bool
-    var body: some View {
+    private func bubble(text: String, isUser: Bool) -> some View {
         HStack {
             if isUser { Spacer(minLength: 40) }
-            Text(LocalizedStringKey(text))
-                .padding(12)
-                .background(isUser ? Color.purple.opacity(0.8) : Color(.systemGray5))
-                .foregroundColor(.white)
+            Text(renderMarkdown(text))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(isUser ? Color.accentColor : Color(.secondarySystemBackground))
+                .foregroundColor(isUser ? .white : .primary)
                 .cornerRadius(16)
+                .textSelection(.enabled)
             if !isUser { Spacer(minLength: 40) }
         }
     }
-}
 
-struct NewBotView: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) var dismiss
-    @State private var name = ""
-    @State private var persona = ""
-    @State private var greeting = ""
-    @State private var memory = ""
+    /// Renders *italics* (and other inline Markdown) while preserving line breaks.
+    private func renderMarkdown(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        if let attributed = try? AttributedString(markdown: text, options: options) {
+            return attributed
+        }
+        return AttributedString(text)
+    }
 
-    var body: some View {
+    // MARK: Input bar
+
+    private var inputBar: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Message", text: $inputText, axis: .vertical)
+                .lineLimit(1...5)
+                .focused($inputFocused)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemBackground))
+                .cornerRadius(18)
+
+            Button {
+                send()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 32))
+            }
+            .disabled(isSending || inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    // MARK: Actions
+
+    private func send() {
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let si = sessionIndex, !isSending else { return }
+        inputText = ""
+        store.sessions[si].messages.append(makeUserMessage(text))
+        store.sessions[si].updatedAt = Date()
+        runGeneration()
+    }
+
+    private func regenerate() {
+        guard let si = sessionIndex, !isSending else { return }
+        if let last = store.sessions[si].messages.last, !last.isFromUser {
+            store.sessions[si].messages.removeLast()
+        }
+        runGeneration()
+    }
+
+    private func runGeneration() {
+        isSending = true
+        Task {
+            await store.generateReply(for: sessionId)
+            isSending = false
+        }
+    }
+
+    private func deleteMessage(_ id: UUID) {
+        guard let si = sessionIndex else { return }
+        store.sessions[si].messages.removeAll { $0.id == id }
+        store.sessions[si].updatedAt = Date()
+    }
+
+    private func saveEditedMessage() {
+        guard let id = editingMessageId, let si = sessionIndex,
+              let mi = store.sessions[si].messages.firstIndex(where: { $0.id == id }) else {
+            editingMessageId = nil
+            return
+        }
+        store.sessions[si].messages[mi].content = editText
+        store.sessions[si].updatedAt = Date()
+        editingMessageId = nil
+    }
+
+    // MARK: Sheets
+
+    private var editMessageSheet: some View {
+        NavigationStack {
+            TextEditor(text: $editText)
+                .padding()
+                .navigationTitle("Edit Message")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { editingMessageId = nil }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") { saveEditedMessage() }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+
+    private var memorySheet: some View {
         NavigationStack {
             Form {
-                Section("Character Details") {
-                    TextField("Name (e.g. Sarah)", text: $name)
-                    TextField("Personality & Traits", text: $persona, axis: .vertical).lineLimit(3...6)
-                    TextField("Opening Message (use *asterisks* for actions)", text: $greeting, axis: .vertical).lineLimit(3...6)
-                    TextField("Starting Memory / World Lore (Optional)", text: $memory, axis: .vertical).lineLimit(2...4)
+                Section("Memory Notes") {
+                    TextEditor(text: botBinding(\.memoryNotes))
+                        .frame(minHeight: 140)
+                }
+                Section("Persona") {
+                    TextEditor(text: botBinding(\.persona))
+                        .frame(minHeight: 180)
                 }
             }
-            .navigationTitle("New Character")
+            .navigationTitle("Character Memory")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        store.bots.append(CharacterBot(name: name, persona: persona, greeting: greeting, memoryNotes: memory, messages: []))
-                        dismiss()
-                    }
-                    .disabled(name.isEmpty || greeting.isEmpty)
+                    Button("Done") { showMemorySheet = false }
                 }
             }
         }
+        .presentationDetents([.large])
+        .preferredColorScheme(.dark)
+    }
+
+    private func botBinding(_ keyPath: WritableKeyPath<CharacterBot, String>) -> Binding<String> {
+        Binding(
+            get: {
+                guard let bi = botIndex else { return "" }
+                return store.bots[bi][keyPath: keyPath]
+            },
+            set: { newValue in
+                guard let bi = botIndex else { return }
+                store.bots[bi][keyPath: keyPath] = newValue
+            }
+        )
     }
 }
+
+// MARK: - SettingsView
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Your Persona (Who you play as)") {
-                    TextEditor(text: $store.userPersona).frame(height: 80)
-                }
-                Section("API Key Auto-Rotator (Cycles automatically on limits)") {
-                    ForEach($store.profiles) { $profile in
-                        VStack(alignment: .leading, spacing: 6) {
-                            TextField("Profile Name", text: $profile.name).font(.headline)
-                            TextField("Base URL", text: $profile.baseURL).font(.caption).autocapitalization(.none)
-                            TextField("Model ID", text: $profile.model).font(.caption).autocapitalization(.none)
-                            SecureField("Paste API Key Here", text: $profile.apiKey)
+        List {
+            Section {
+                ForEach($store.profiles) { $profile in
+                    NavigationLink {
+                        APIProfileEditor(profile: $profile)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(profile.name.isEmpty ? "Untitled" : profile.name)
+                            Text(profile.model.isEmpty ? "No model set" : profile.model)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
-                        .padding(.vertical, 4)
-                    }
-                    .onDelete { store.profiles.remove(atOffsets: $0) }
-
-                    Button("Add Another Key Slot") {
-                        store.profiles.append(APIKeyProfile(name: "Extra Free Key", baseURL: "https://openrouter.ai", apiKey: "", model: "cognitivecomputations/dolphin-mistral-24b-venice-edition:free"))
                     }
                 }
+                .onDelete { offsets in
+                    store.profiles.remove(atOffsets: offsets)
+                }
+
+                Button {
+                    addProfile()
+                } label: {
+                    Label("Add API Key Profile", systemImage: "plus.circle.fill")
+                }
+            } header: {
+                Text("API Key Profiles")
+            } footer: {
+                Text("Profiles are rotated automatically in order when a key fails or hits a rate limit.")
             }
-            .navigationTitle("API & Persona")
-            .toolbar { Button("Done") { dismiss() } }
         }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                EditButton()
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
+    }
+
+    private func addProfile() {
+        let profile = APIKeyProfile(
+            id: UUID(),
+            name: "Profile \(store.profiles.count + 1)",
+            baseURL: "https://api.openai.com/v1",
+            apiKey: "",
+            model: "gpt-4o-mini"
+        )
+        store.profiles.append(profile)
     }
 }
 
+private struct APIProfileEditor: View {
+    @Binding var profile: APIKeyProfile
+    @State private var showKey = false
+
+    var body: some View {
+        Form {
+            Section("Name") {
+                TextField("Profile name", text: $profile.name)
+            }
+            Section("Endpoint") {
+                TextField("Base URL", text: $profile.baseURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                TextField("Model", text: $profile.model)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            Section("API Key") {
+                HStack {
+                    Group {
+                        if showKey {
+                            TextField("API key", text: $profile.apiKey)
+                        } else {
+                            SecureField("API key", text: $profile.apiKey)
+                        }
+                    }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                    Button {
+                        showKey.toggle()
+                    } label: {
+                        Image(systemName: showKey ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+        .navigationTitle(profile.name.isEmpty ? "Profile" : profile.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
