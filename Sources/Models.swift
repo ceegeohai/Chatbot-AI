@@ -29,6 +29,7 @@ struct CharacterBot: Identifiable, Codable, Equatable {
     var persona: String
     var greeting: String
     var memoryNotes: String
+    var background: String = ""          // Permanent background (appearance, age, history, etc.)
     var avatarData: Data?
 }
 
@@ -108,7 +109,8 @@ class AppStore: ObservableObject {
                 name: "Sandbox Narrator",
                 persona: "An unfiltered, dynamic roleplay narrator and multi-character worldbuilder.",
                 greeting: "*Rain taps against the neon-lit diner window as someone slides a folded note across your booth.* \"Didn't think you'd actually show up.\"",
-                memoryNotes: "Setting: Rainy cyberpunk diner at midnight."
+                memoryNotes: "Setting: Rainy cyberpunk diner at midnight.",
+                background: "A mysterious figure who knows more than they let on."
             )
             bots = [starter]
             threads = [ChatThread(botId: starter.id, messages: [])]
@@ -158,10 +160,11 @@ class AppStore: ObservableObject {
         let systemPrompt = """
         You are roleplaying as \(bot.name).
         Character Persona: \(bot.persona)
+        Character Background (ALWAYS remember this — appearance, age, history, important facts): \(bot.background)
         User Name: \(me.name)
         User Persona: \(me.description)
         Persistent Memory & Lore: \(bot.memoryNotes)
-        Rules: Stay completely in character. Format actions in *italics* and dialogue in quotes. If the user introduces a new character (e.g. *Sarah appears*), immediately voice and play that character naturally alongside the scene.
+        Rules: Stay completely in character. Format actions in *italics* and dialogue in quotes. If the user introduces a new character (e.g. *Sarah appears*), immediately voice and play that character naturally alongside the scene. Never forget the Character Background.
         """
 
         var apiMessages: [[String: String]] = [["role": "system", "content": systemPrompt]]
@@ -201,7 +204,6 @@ class AppStore: ObservableObject {
                    let message = choices.first?["message"] as? [String: Any],
                    let reply = message["content"] as? String {
                     statusBanner = ""
-                    // Re-find the thread: it may have been deleted or moved while we awaited.
                     guard let i = threads.firstIndex(where: { $0.id == threadId }) else { return }
                     activeProfileIndex = idx
                     threads[i].messages.append(ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)))
