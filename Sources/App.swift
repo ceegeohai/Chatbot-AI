@@ -87,6 +87,7 @@ struct ChatView: View {
         }
         .navigationTitle(botIndex.map { store.bots[$0].name } ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { store.statusBanner = "" }
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Button {
