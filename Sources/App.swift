@@ -31,7 +31,6 @@ struct MyRoleplayApp: App {
 }
 
 // MARK: - ChatMessage adapters
-// ChatMessage: id, role (String), content (String) per Models.swift.
 
 private extension ChatMessage {
     var isFromUser: Bool { String(describing: role).lowercased() == "user" }
@@ -193,7 +192,6 @@ struct ChatView: View {
         }
     }
 
-    /// Renders *italics* (and other inline Markdown) while preserving line breaks.
     private func renderMarkdown(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace
@@ -216,6 +214,16 @@ struct ChatView: View {
                 .background(Color(.secondarySystemBackground))
                 .cornerRadius(18)
 
+            // Go On button
+            Button {
+                goOn()
+            } label: {
+                Image(systemName: "arrow.forward.circle.fill")
+                    .font(.system(size: 32))
+                    .foregroundColor(.purple)
+            }
+            .disabled(isSending)
+
             Button {
                 send()
             } label: {
@@ -237,6 +245,11 @@ struct ChatView: View {
         inputText = ""
         store.threads[si].messages.append(makeUserMessage(text))
         store.threads[si].updatedAt = Date()
+        runGeneration()
+    }
+
+    private func goOn() {
+        guard sessionIndex != nil, !isSending else { return }
         runGeneration()
     }
 
@@ -311,6 +324,10 @@ struct ChatView: View {
                 Section("Persona") {
                     TextEditor(text: botBinding(\.persona))
                         .frame(minHeight: 180)
+                }
+                Section("Background (Always Remembered)") {
+                    TextEditor(text: botBinding(\.background))
+                        .frame(minHeight: 140)
                 }
             }
             .navigationTitle("Character Memory")
