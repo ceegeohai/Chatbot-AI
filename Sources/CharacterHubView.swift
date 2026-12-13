@@ -79,7 +79,11 @@ struct CharacterHubView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                .onDelete { store.bots.remove(atOffsets: $0) }
+                .onDelete { offsets in
+                    let removedIds = offsets.map { store.bots[$0].id }
+                    store.bots.remove(atOffsets: offsets)
+                    store.threads.removeAll { removedIds.contains($0.botId) }
+                }
             }
         }
         .navigationTitle("Characters")
