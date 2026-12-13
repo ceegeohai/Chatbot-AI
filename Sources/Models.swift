@@ -79,6 +79,7 @@ class AppStore: ObservableObject {
     @Published var profiles: [APIKeyProfile] = [] { didSet { save() } }
     @Published var activeProfileIndex: Int = 0
     @Published var statusBanner: String = ""
+    private var isLoading = false
 
     var activePersona: UserPersona {
         personas.first(where: { $0.id == activePersonaId }) ?? personas.first ?? UserPersona(name: "Traveler", description: "A mysterious traveler.")
@@ -111,6 +112,7 @@ class AppStore: ObservableObject {
     }
 
     func save() {
+        if isLoading { return }
         if let d = try? JSONEncoder().encode(bots) { UserDefaults.standard.set(d, forKey: "v2_bots") }
         if let d = try? JSONEncoder().encode(threads) { UserDefaults.standard.set(d, forKey: "v2_threads") }
         if let d = try? JSONEncoder().encode(personas) { UserDefaults.standard.set(d, forKey: "v2_personas") }
@@ -119,6 +121,8 @@ class AppStore: ObservableObject {
     }
 
     func load() {
+        isLoading = true
+        defer { isLoading = false }
         if let d = UserDefaults.standard.data(forKey: "v2_bots"), let v = try? JSONDecoder().decode([CharacterBot].self, from: d) { bots = v }
         if let d = UserDefaults.standard.data(forKey: "v2_threads"), let v = try? JSONDecoder().decode([ChatThread].self, from: d) { threads = v }
         if let d = UserDefaults.standard.data(forKey: "v2_personas"), let v = try? JSONDecoder().decode([UserPersona].self, from: d) { personas = v }
@@ -127,6 +131,9 @@ class AppStore: ObservableObject {
     }
 
     func startNewChat(with bot: CharacterBot) -> UUID {
+        if let existing = threads.first(where: { $0.botId == bot.id && $0.messages.isEmpty }) {
+            return existing.id
+        }
         let newThread = ChatThread(botId: bot.id, messages: [])
         threads.insert(newThread, at: 0)
         return newThread.id
@@ -182,10 +189,12 @@ class AppStore: ObservableObject {
                    let choices = json["choices"] as? [[String: Any]],
                    let message = choices.first?["message"] as? [String: Any],
                    let reply = message["content"] as? String {
-                    activeProfileIndex = idx
-                    threads[tIdx].messages.append(ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)))
-                    threads[tIdx].updatedAt = Date()
                     statusBanner = ""
+                    // Re-find the thread: it may have been deleted or moved while we awaited.
+                    guard let i = threads.firstIndex(where: { $0.id == threadId }) else { return }
+                    activeProfileIndex = idx
+                    threads[i].messages.append(ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    threads[i].updatedAt = Date()
                     return
                 } else {
                     statusBanner = "\(profile.name) hit limit, rotating..."
