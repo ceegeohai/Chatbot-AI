@@ -20,6 +20,7 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var id = UUID()
     var role: String
     var content: String
+    var pinned: Bool? = nil
 }
 
 struct CharacterBot: Identifiable, Codable, Equatable {
@@ -79,6 +80,9 @@ class AppStore: ObservableObject {
     @Published var profiles: [APIKeyProfile] = [] { didSet { save() } }
     @Published var activeProfileIndex: Int = 0
     @Published var statusBanner: String = ""
+    @Published var historyLimit: Int = 10 {
+        didSet { UserDefaults.standard.set(historyLimit, forKey: "v2_historyLimit") }
+    }
     private var isLoading = false
 
     var activePersona: UserPersona {
@@ -128,6 +132,7 @@ class AppStore: ObservableObject {
         if let d = UserDefaults.standard.data(forKey: "v2_personas"), let v = try? JSONDecoder().decode([UserPersona].self, from: d) { personas = v }
         if let d = UserDefaults.standard.data(forKey: "v2_profiles"), let v = try? JSONDecoder().decode([APIKeyProfile].self, from: d) { profiles = v }
         if let s = UserDefaults.standard.string(forKey: "v2_activePersona") { activePersonaId = UUID(uuidString: s) }
+        if let n = UserDefaults.standard.object(forKey: "v2_historyLimit") as? Int { historyLimit = max(2, n) }
     }
 
     func startNewChat(with bot: CharacterBot) -> UUID {
@@ -161,7 +166,13 @@ class AppStore: ObservableObject {
 
         var apiMessages: [[String: String]] = [["role": "system", "content": systemPrompt]]
         apiMessages.append(["role": "assistant", "content": bot.greeting])
-        for msg in threads[tIdx].messages.suffix(30) {
+        // Send only the last `historyLimit` messages plus any pinned messages (kept in order).
+        let all = threads[tIdx].messages
+        let startIdx = max(0, all.count - historyLimit)
+        let selected = all.enumerated()
+            .filter { $0.offset >= startIdx || ($0.element.pinned ?? false) }
+            .map { $0.element }
+        for msg in selected {
             apiMessages.append(["role": msg.role, "content": msg.content])
         }
 
