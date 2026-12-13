@@ -122,6 +122,7 @@ struct CharacterEditorView: View {
     @State private var persona = ""
     @State private var greeting = ""
     @State private var memory = ""
+    @State private var background = ""
     @State private var avatarData: Data?
     @State private var selectedPhoto: PhotosPickerItem?
 
@@ -139,9 +140,20 @@ struct CharacterEditorView: View {
 
                 Section("Character Details") {
                     TextField("Name (e.g. Sarah)", text: $name)
-                    TextField("Personality & Traits", text: $persona, axis: .vertical).lineLimit(3...6)
-                    TextField("Opening Message (use *asterisks* for actions)", text: $greeting, axis: .vertical).lineLimit(3...6)
-                    TextField("Starting Memory / Lorebook", text: $memory, axis: .vertical).lineLimit(2...4)
+                    TextField("Personality & Traits", text: $persona, axis: .vertical)
+                        .lineLimit(3...6)
+                    TextField("Opening Message (use *asterisks* for actions)", text: $greeting, axis: .vertical)
+                        .lineLimit(3...6)
+                }
+
+                Section("Background (Always Remembered)") {
+                    TextField("Appearance, age, important history, past events, etc.", text: $background, axis: .vertical)
+                        .lineLimit(4...10)
+                }
+
+                Section("Starting Memory / Lorebook") {
+                    TextField("Extra lore that can grow over time", text: $memory, axis: .vertical)
+                        .lineLimit(2...5)
                 }
             }
             .navigationTitle(botToEdit == nil ? "Create Character" : "Edit Character")
@@ -151,6 +163,7 @@ struct CharacterEditorView: View {
                     persona = b.persona
                     greeting = b.greeting
                     memory = b.memoryNotes
+                    background = b.background
                     avatarData = b.avatarData
                 }
             }
@@ -174,9 +187,17 @@ struct CharacterEditorView: View {
                             store.bots[idx].persona = persona
                             store.bots[idx].greeting = greeting
                             store.bots[idx].memoryNotes = memory
+                            store.bots[idx].background = background
                             store.bots[idx].avatarData = avatarData
                         } else {
-                            let newBot = CharacterBot(name: name, persona: persona, greeting: greeting, memoryNotes: memory, avatarData: avatarData)
+                            let newBot = CharacterBot(
+                                name: name,
+                                persona: persona,
+                                greeting: greeting,
+                                memoryNotes: memory,
+                                background: background,
+                                avatarData: avatarData
+                            )
                             store.bots.append(newBot)
                         }
                         dismiss()
