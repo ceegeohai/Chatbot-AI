@@ -119,12 +119,18 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     if !bot.greeting.isEmpty {
-                        bubble(text: bot.greeting, isUser: false)
+                        bubble(text: bot.greeting, isUser: false, isPinned: false)
                     }
                     ForEach(session.messages, id: \.id) { message in
-                        bubble(text: message.content, isUser: message.isFromUser)
+                        bubble(text: message.content, isUser: message.isFromUser, isPinned: message.pinned ?? false)
                             .id(message.id)
                             .contextMenu {
+                                Button {
+                                    togglePin(message.id)
+                                } label: {
+                                    Label((message.pinned ?? false) ? "Unpin" : "Pin to memory",
+                                          systemImage: (message.pinned ?? false) ? "pin.slash" : "pin")
+                                }
                                 Button {
                                     editText = message.content
                                     editingMessageId = message.id
@@ -165,7 +171,7 @@ struct ChatView: View {
         }
     }
 
-    private func bubble(text: String, isUser: Bool) -> some View {
+    private func bubble(text: String, isUser: Bool, isPinned: Bool) -> some View {
         HStack {
             if isUser { Spacer(minLength: 40) }
             Text(renderMarkdown(text))
@@ -174,6 +180,14 @@ struct ChatView: View {
                 .background(isUser ? Color.accentColor : Color(.secondarySystemBackground))
                 .foregroundColor(isUser ? .white : .primary)
                 .cornerRadius(16)
+                .overlay(alignment: .topTrailing) {
+                    if isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundColor(.yellow)
+                            .padding(4)
+                    }
+                }
                 .textSelection(.enabled)
             if !isUser { Spacer(minLength: 40) }
         }
@@ -240,6 +254,13 @@ struct ChatView: View {
             await store.generateReply(threadId: sessionId)
             isSending = false
         }
+    }
+
+    private func togglePin(_ id: UUID) {
+        guard let si = sessionIndex,
+              let mi = store.threads[si].messages.firstIndex(where: { $0.id == id }) else { return }
+        let current = store.threads[si].messages[mi].pinned ?? false
+        store.threads[si].messages[mi].pinned = !current
     }
 
     private func deleteMessage(_ id: UUID) {
@@ -326,6 +347,16 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            Section {
+                Stepper(value: $store.historyLimit, in: 2...50) {
+                    Text("Recent messages sent: \(store.historyLimit)")
+                }
+            } header: {
+                Text("Memory")
+            } footer: {
+                Text("Only this many recent messages are sent to the AI, plus any messages you pin (long-press a message > Pin to memory). Lower = fewer tokens used.")
+            }
+
             Section {
                 ForEach($store.profiles) { $profile in
                     NavigationLink {
